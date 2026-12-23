@@ -179,13 +179,14 @@ Pick a place on the left, then what it shows. The live value is next to each nam
 
 | Group | Values |
 | --- | --- |
-| Temperatures | Engine oil, Water, Transmission oil ¹, Intake air ¹, Outside |
-| Pressures | Boost ¹, Fuel rail pressure ¹, Air pressure ¹ |
-| Engine | Power ², Torque, Engine speed, Throttle ¹, Engine load, Ignition timing ¹, 12 V supply ¹, 48 V battery ¹ |
+| Temps | Engine oil, Water, Transmission oil ¹, Intake air ¹, Charge air (after the intercooler) ¹, Exhaust after the catalyst ¹, Outside |
+| Pressures | Boost ¹, Fuel rail pressure ¹, Oil pressure ¹, Boost asked for ¹, Fuel on the low pressure side ¹, Air pressure ¹ |
+| Engine | Power ², Torque, Engine speed, Throttle ¹, Engine load, Ignition timing ¹, 12 V supply ¹, 48 V battery ¹, Oil above minimum ¹ |
 | Tyres | Lowest pressure ², Hottest tyre ², Pressure front left, Temp front left, Pressure front right, Temp front right, Pressure rear left, Temp rear left, Pressure rear right, Temp rear right |
 | Trip | Range, Fuel level, Fuel in the tank, Speed, Trip distance ², Driving time ², Average speed ² |
 | Peaks | Peak cornering g ², Peak power ², Peak torque ², Peak boost ¹, Top speed ², Highest revs ² |
-| Driving | Cornering g ², Accelerating g ², Braking g ², Peak accelerating g ², Peak braking g ², 0-60 mph or 0-100 km/h ², Best sprint ² |
+| Driving | Cornering g ², Accelerating g ², Braking g ², xDrive split front : rear ¹ ², Front axle torque ¹, Peak accelerating g ², Peak braking g ², 0-60 mph or 0-100 km/h ², Best sprint ² |
+| Tuning | Lambda ¹, Knock retard ¹, Wastegate ¹, Air charge ¹, Ethanol in the fuel ¹, Fuel used now ¹ |
 
 ¹ Read from a control unit, only while something shows it. Not every car answers. Boost and transmission temperature use the car's
 own signal where there is one.
@@ -193,6 +194,25 @@ own signal where there is one.
 ² Worked out by the app. Power is torque times engine speed, at the crank.
 
 The rest are signals the car sends by itself.
+
+### Oil pressure
+
+Shown above the air outside, like a normal gauge. It turns red under 0.8 bar (12 psi) while the engine runs. That number is this app's choice,
+since BMW publishes none, and it knows nothing about the pressure your engine should have at a given speed. **Don't rely on it to protect the
+engine**: the car's own oil warning is the one that counts. **Oil above minimum** is the level, not the pressure.
+
+### xDrive split
+
+`40:60` means 40 % of the drive goes to the front wheels and 60 % to the rear. The bar shows the front's share. If the car sends the split
+itself, the app shows that. Otherwise it is an estimate: the torque at the transfer case, compared with what the engine gives in
+the gear you are in. The estimate uses the gear ratios of BMW's 8-speed automatic and holds its last value for a few seconds, then shows no value, while the engine hardly pulls. Cars
+without xDrive have nothing to show.
+
+### Which of these work in your car
+
+The values new in 0.8 (oil pressure, boost asked for, low pressure fuel, charge air, exhaust, oil level, the xDrive split, front axle torque and the
+Tuning group) are **not yet confirmed on a car** with this app. Open their group with the engine running: a value your car doesn't have says
+"no data from the car". Ethanol needs a car or a tune that measures it.
 
 ### Sprint times
 

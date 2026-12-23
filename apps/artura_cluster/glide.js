@@ -53,6 +53,7 @@ class Glide {
     /** The car's value z (0..1) at t seconds. */
     see(z, t) {
         const d = t - this.t;
+        if (d < 0.01 && this.x !== undefined) { this.x = this.z = z; return; }           // several at once, after the app was held up: where the revs are, but nothing about their speed
         this.z = z; this.t = t;
         if (this.x === undefined || !(d < FORGET)) { this.x = z; this.v = 0; this.c = [STRAY * STRAY, 0, 150]; return; }
         const h = Math.max(0.002, d), q = ACCEL * ACCEL, c = this.c;

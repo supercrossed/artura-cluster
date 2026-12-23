@@ -293,7 +293,7 @@ function build(art, o) {
 
     /* ---------- cruise control, under all of it: green while it holds the speed, grey while it stands by ---------- */
     if (get('cruise')) {
-        const miles = u.system !== 'metric', now = () => feed.cruise(miles), cy = s720 ? 624 : s750 && bigGear ? 644 : bigGear || newer ? 636 : 615;
+        const miles = u.system !== 'metric', now = () => feed.cruise(miles), cy = s720 ? 624 : s750 && bigGear ? 644 : huge && !newer ? 640 + dy : bigGear || newer ? 636 : 615;
         cell('cruise', CX - (s720 ? 70 : 80), cy - 16, s720 ? 140 : 160, 32, 200, () => { const c = now(); return c ? c.on + '|' + c.set : ''; }, (a) => {
             const c = now();
             if (!c) return;

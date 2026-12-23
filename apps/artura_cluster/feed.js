@@ -21,6 +21,7 @@ const isNum = (v) => typeof v === 'number' && isFinite(v);
 const CORNERS = ['FL', 'FR', 'RL', 'RR'];
 const FRESH_MS = 3000;
 const REVS_MS = 40;                                        // as other cluster apps read them in cars
+const GEARS = [5, 3.2, 2.143, 1.72, 1.313, 1, 0.823, 0.64];     // ZF 8HP, 1st to 8th: what the gearbox makes of the engine's torque
 const BOOST_START = 1.2;                               // bar: full boost until the engine has shown its own
 // FES ActualValueModeDrivingExperience2 on the wire -> our mode (15..23: plug-in hybrids)
 const MODES = {
@@ -84,6 +85,8 @@ const DEMO = {
     throttle: (d) => d.throttle * 100,
     trans: (d) => d.oil * 0.85,
     intake: () => 34, ambient: () => 21, range: () => 452, fuel: () => 62, b48: () => 78, b48a: (d) => (d.gLong < -0.2 ? -32 : 12),
+    oilPress: (d) => 1.2 + d.rpm / 1900, boostTarget: (d) => (d.throttle > 0.9 ? 1.25 : 0.25), lowFuel: () => 5.6, chargeAir: (d) => 32 + d.throttle * 9, exhaust: (d) => 380 + d.rpm / 20, oilLevel: () => 0.8,
+    xdrive: (d) => 8 + d.throttle * 34, frontNm: (d) => d.torque * d.throttle * 0.9, lambda: (d) => (d.throttle > 0.9 ? 0.86 : 1), knock: () => 0, wastegate: (d) => 70 - d.throttle * 55, airCharge: (d) => 30 + d.throttle * 130, ethanol: () => 9, fuelFlow: (d) => Math.max(0.8, d.torque * d.rpm / 9549 * 0.33),
     timing: (d) => 8 + d.rpm / 500, rail: (d) => 60 + d.rpm / 40, volts: () => 14.2, baro: () => 101,
 };
 const DEMO_TYRES = { tgt: { FL: 2.4, FR: 2.4, RL: 2.6, RR: 2.6 }, p: { FL: 2.4, FR: 2.4, RL: 2.6, RR: 2.5 }, t: { FL: 41, FR: 43, RL: 46, RR: 47 } };
@@ -99,6 +102,7 @@ class Feed {
         this.tyres = { p: {}, t: {}, tgt: {} };       // tgt: the pressure the car wants in each
         this.carUnits = {};
         this.needs = [];
+        this.dashOn = false;                           // our cluster is shown (dash.js)
         this.look = null;                              // { names, until }: reads the settings page wants for a moment
         this.fesWorks = false; this.mCar = false; this.program = null;
         this.state = undefined; this.stateKnown = null;
@@ -113,9 +117,9 @@ class Feed {
         this.learnt = kept && isNum(kept.bar) ? { bar: kept.bar, full: kept.full === true } : { bar: 0, full: false };
         this.g = { lat: 0, long: 0 };
         this.car = new Car(ctx, ['rpm', 'speed', 'temps', 'accel', 'gear', 'torque'], this._signals());
-        this.car.onSample((d, t) => this._sample(d, d.demo ? t : time()), () => { this.resetTrip(); });
+        this.car.onSample((d, t) => this._sample(d, d.demo ? t : time()), () => { this.g = { lat: 0, long: 0 }; this.resetTrip(); });
         // the revs also asked for between the car's own messages (10 to 20 a second), while the engine runs
-        this.car.poll('de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', REVS_MS, () => this.car.live.rpm > 0 && !this.drop() && !this.hold());
+        this.car.poll('de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', REVS_MS, () => this.car.live.rpm > 0 && this.dashOn && !this.drop() && !this.hold());
         this._units();
     }
 
@@ -177,6 +181,7 @@ class Feed {
             'de.bmw.infrastructure.analytics.BasicDataSet': {
                 // some cars leave this at one number for ever, so it counts only once it has moved
                 basicDataSet: (v) => {
+                    this._split(v);
                     const raw = v && v.valueTemperatureTransmissionOil;
                     if (!isNum(raw) || raw === 255) return;
                     if (this.bds === undefined) this.bds = raw;
@@ -241,6 +246,20 @@ class Feed {
         if (raw !== this.boostFirst) this.boostMoved = true;
         if (this.boostMoved) this.put('boostFes', this.carUnits.press === 'PSI' ? raw * 0.1 / 14.5038 : raw * 0.01);
     }
+    /**
+     * How xDrive shares the drive, as the car says it: 0.01 % a step for the rear axle, taken when its qualifier says valid. A car
+     * that doesn't fill it sends 0 or 65535 (cauliflowermossgrape's M Vitals, MIT). Else it is worked out from the transfer case (_front).
+     */
+    _split(v) {
+        const raw = v && v.valueDistributionLongitudinalTorqueRearAxisFrontAxis, q = v && v.qualifierValueDistributionLongitudinalTorqueRearAxisFrontAxis;
+        if (!isNum(raw) || raw <= 0 || raw > 10000 || !(q === undefined || q === null || q === 2 || q === 10 || /^SIGNALWERT_IST_GUELTIG/.test(String(q)))) return;
+        this.put('splitCar', 100 - raw * 0.01);
+    }
+    /** The front axle's torque from the transfer case: its share of what the gearbox puts out. An estimate, and none while the engine hardly pulls. */
+    _front(nm) {
+        const d = this.car.data(), out = isNum(d.torque) ? d.torque * (GEARS[d.gear - 1] || 0) : 0;
+        if (nm <= 5) this.put('splitFront', 0); else if (out > 50) this.put('splitFront', Math.min(100, nm / out * 100));
+    }
     /** Keeps the most boost this engine has held for a third of a second, and whether that was with the engine near full load. */
     _learn(t) {
         const b = this.num('boost'), r = this.boostRun, L = this.learnt;
@@ -259,7 +278,7 @@ class Feed {
         if (this.demo()) return 1.25;
         return L.bar > BOOST_START || L.full ? L.bar : BOOST_START;
     }
-    forgetBoost() { this.learnt = { bar: 0, full: false }; this.boostRun = []; }
+    forgetBoost() { this.learnt = { bar: 0, full: false }; this.boostRun = []; this.ctx.settings.set('_boost', { bar: 0, full: false }); }
 
     /* ---------- switching on and off ----------
      * cluster-render turns itself off for good when the cluster goes away twice just after a layer was made, so no
@@ -343,6 +362,7 @@ class Feed {
                     if (job.miss || !this.v[job.name]) this.log.info(job.name + ': ' + v.toFixed(2) + ' from control unit ' + job.from[0].ecu);
                     this.put(job.name, v); job.miss = 0;
                     if (job.name === 'bc') this._button(v);
+                    if (job.name === 'frontNm') this._front(v);
                 } else if (++job.miss === 3) this.log.info(job.name + ': this car gives no answer; asked again every ' + Math.round((job.retryMs || 60000) / 1000) + ' s');
                 job.next = time() + (job.miss >= 3 ? job.retryMs || 60000 : job.everyMs);
             }).catch((e) => {
@@ -441,7 +461,14 @@ class Feed {
                 return a === null ? null : (a - (o === null ? 101.3 : o)) / 100;
             }
             case 'trans': { const t = this.kept('trans', 30000); return t !== null ? t : this.kept('transBds'); }
-            case 'intake': return this.kept('intake', 20000);
+            case 'intake': case 'chargeAir': case 'exhaust': return this.kept(name, 20000);
+            case 'oilPress': case 'boostTarget': {          // both come absolute: less the air outside
+                const a = this.kept(name === 'oilPress' ? 'oilAbs' : 'boostWant', FRESH_MS), o = this.kept('baro');
+                return a === null ? null : Math.max(0, (a - (o === null ? 101.3 : o)) / 100);
+            }
+            case 'lowFuel': case 'lambda': case 'knock': case 'wastegate': case 'airCharge': case 'fuelFlow': return this.kept(name, 5000);
+            case 'frontNm': { const t = this.kept('frontNm', FRESH_MS); return t === null ? null : Math.max(0, t); }
+            case 'xdrive': { const c = this.kept('splitCar', 10000); return c !== null ? c : this.kept('splitFront', 5000); }
             case 'timing': case 'rail': case 'throttle': return this.kept(name, 5000);
             case 'volts': case 'b48': case 'b48a': return this.kept(name, 60000);
             case 'fuel': { const l = this.kept('fuelL'); return l === null ? null : Math.min(100, l / this.get('tankLitres') * 100); }

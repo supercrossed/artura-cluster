@@ -1,13 +1,13 @@
 # Artura Cluster
 
 An instrument cluster for BMW iDrive 7 cars, modelled on the McLaren Artura's display. Every drive mode has its own look,
-any gauge can show any of 46 values from the car, and one tap switches between whole setups.
+any gauge can show any of 60 values from the car, and one tap switches between whole setups.
 
 ![Sport Plus: a rev strip and shift lights across the top, the gear in the middle, tyres on the left](docs/images/sport-plus.png)
 
-> **Tested in one car so far.** 0.4.1 was driven and works. What 0.5 to 0.7 add (colour sets, colours after dark, three
-> new middles, the 720S, Senna and 750S looks, nine new values, the choice of right panel) was only checked on a PC with
-> simulated signals. Try it parked first, and see [what is not confirmed](#what-is-not-confirmed).
+> **Tested in one car so far.** 0.4.1 was driven and works. What 0.5 to 0.8 add (colour sets, colours after dark, three
+> new middles, the 720S, Senna and 750S looks, the choice of right panel, oil pressure, the xDrive split and other new values)
+> was only checked on a PC with simulated signals. Try it parked first, and see [what is not confirmed](#what-is-not-confirmed).
 
 **[Install](docs/install.md)** · **[Guide to every function](docs/guide.md)** · [Try it on a PC](#try-it-on-a-pc)
 
@@ -104,9 +104,12 @@ Plus Artura, Road trip, Super Series and BMW orange. Change anything afterwards 
   hard. So the app tracks the revs and how fast they change, passes over small strays, and believes a shift at once. The needle's speed
   never changes suddenly. In a model fed with the revs of a video from a car, the needle twitches about a fifth as much as in
   0.4.0, with 10 to 20 ms more delay. [Rev needle](docs/guide.md#settings) makes it quicker or smoother.
+- **The shift lights keep up with the needle.** They fill along the same path in time, so they don't trail it. The flash at the shift point
+  is one message; the cluster keeps the time, so it is even.
+- **A change of drive mode doesn't disturb the needle.** The new look goes on with the motion of the one before.
 - **Little lag.** Everything else goes out up to 30 times a second and glides until just after the next value is due.
 - **Little traffic.** On the bench, a hard demo drive took about 30 messages a second on average and 75 at most. A parked car
-  sends almost nothing. The artwork is sent once; only text that changes is redrawn.
+  sends almost nothing. The artwork is sent once; after that only the parts that change.
 - **Fallbacks.** If Cluster Render drops out twice within a minute, the app slows to 20 updates a second. If it refuses
   animations, the needles move in steps instead of stopping.
 
@@ -114,7 +117,7 @@ Plus Artura, Road trip, Super Series and BMW orange. Change anything afterwards 
 
 ```
 node bench/server.js        # then open http://localhost:8090
-node test/run.js            # 53 checks; run the bench once first, it builds the app
+node test/run.js            # 64 checks; run the bench once first, it builds the app
 ```
 
 Needs Node and Python 3. The page shows the cluster, the drive modes, sliders for the car's values, and the settings page, which
@@ -130,6 +133,9 @@ real one on the car.
 - **Turn signals and night dimming** use the signals the car sends to its own systems. BMW's own arrows should stay visible
   [on top of the dash](docs/guide.md#turn-signals), as they do with other cluster apps.
 - **The 48 V battery reading.** A car that doesn't answer shows "NO DATA".
+- **Oil pressure, the xDrive split and the other new values of 0.8.** They are read the way BMW's diagnostic files and other projects
+  describe it, but not yet confirmed on a car with this app. What yours doesn't answer shows "no data from the car" on the Gauges page. The red
+  zone of the oil pressure, under 0.8 bar with the engine running, is a choice of this app, not a limit from BMW: the car's own oil warning counts.
 - **Cruise control** uses the signals the car sends for its own cluster. One of the two is reported to work on an X4 M by another project;
   neither was tested with this app.
 - **The BC button on the stalk**, which clears the peaks: read as BMW's diagnostic files describe it. [The Peaks page](docs/guide.md#peaks) says

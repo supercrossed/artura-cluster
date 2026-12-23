@@ -28,7 +28,7 @@ hu.settings.onChange(() => send({ t: 'settings', values: hu.settings.values }));
 
 const raw = { rpm: (v) => v / 0.25, speed: (v) => v / 0.015625, g: (v) => (v * 9.80665 + 65) / 0.002, temp: (v) => v + 48, torque: (v) => (v + 1023.5) / 0.5 };
 let mode = 'demo', v = {}, drive = null, dash = null, moved = false;
-const UNITS = ['intake', 'timing', 'rail', 'throttle', 'volts', 'b48', 'b48a'];       // control-unit reads: no diagnostics here, so straight into the feed
+const UNITS = ['intake', 'timing', 'rail', 'throttle', 'volts', 'b48', 'b48a', 'oilAbs', 'boostWant', 'lowFuel', 'chargeAir', 'exhaust', 'oilLevel', 'frontNm', 'splitFront', 'lambda', 'knock', 'wastegate', 'airCharge', 'ethanol', 'fuelFlow'];       // control-unit reads: no diagnostics here, so straight into the feed
 const CDS = 'de.bmw.infotainment.vehicle.CDS', FES = 'de.bmw.infotainment.drivingexcitement.FES', TPMS = 'de.bmw.infotainment.vehicle.TPMS';
 setInterval(() => { if (drive !== null) hu.feed(FES, 'statusFESVehicleDynamicSwitchHMI', { actualValueModeDrivingExperience: drive }); }, 500);
 setInterval(() => {

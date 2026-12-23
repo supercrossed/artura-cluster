@@ -114,7 +114,13 @@ class Page {
     /* ---------- Setups ---------- */
     values() { const o = {}; styles.COVERS.forEach((k) => { o[k] = this.get(k); }); return o; }
     same(set) { return !!set && styles.COVERS.every((k) => set[k] === undefined || set[k] === this.get(k)); }
-    mine(k) { const v = this.ctx.settings.get(k); return v && typeof v === 'object' ? v : null; }
+    /** An own setup; what an older version didn't keep yet is what that version drew: the default. */
+    mine(k) {
+        const v = this.ctx.settings.get(k), o = {};
+        if (!v || typeof v !== 'object') return null;
+        styles.COVERS.forEach((c) => { o[c] = v[c] === undefined && this.item(c) ? this.item(c).default : v[c]; });
+        return o;
+    }
     current() { return styles.SETUPS.find((s) => this.same(s.set)) || MINE.map((k, i) => ({ name: 'My setup ' + (i + 1), set: this.mine(k) })).find((s) => this.same(s.set)) || null; }
     setupsTab(cv, bottom) {
         label(cv, X0, 70, 'One tap sets the looks, colours and gauges. Change anything after it, then keep it as your own.');
@@ -296,7 +302,9 @@ class Page {
             if (on) cv.roundRect(bx, by, cw - 6, 42, 8, A(C.on, 0.4));
             cv.text(fit(cv, this.words(p.key, v), 18, cw - 34), bx + 16, by + 28, 18, on ? '#ffffff' : C.text, { font: on ? 'bold' : 'label', literal: true });
             cv.target(bx, by, cw - 6, 42, () => {
-                this.pick = null; this.set(p.key, v);
+                this.pick = null;
+                if (p.key === 'boostMax' && !v) this.dash.feed.forgetBoost();      // also when it was picked before: learn again
+                this.set(p.key, v);
                 const m = styles.MODES.find((q) => ['look', 'colour', 'panel', 'right'].some((t) => styles.key(t, q) === p.key));
                 if (m) this.dash.show(m);                  // a mode's own choice: show it
             }, 'pick:' + v, 8);

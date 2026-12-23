@@ -52,6 +52,13 @@ const ICONS = {
         [-90, -45, 45, 90].forEach((a) => { const s = Math.sin(a * 0.01745), c = Math.cos(a * 0.01745); p.line(17 + 8 * s, 19 - 8 * c, 17 + 10.5 * s, 19 - 10.5 * c, 0.8); });
         p.line(1, 3, 6, 8, 1.2).fill([[10, 12], [3.4, 9.6], [7.6, 5.4]]);
     },
+    // the car's two axles and the shaft between them, the front one driven too
+    xdrive(p) {
+        [[6, 6], [6, 26], [26, 6], [26, 26]].forEach((q) => p.line(q[0], q[1] - 3.5, q[0], q[1] + 3.5, 2));
+        p.line(6, 6, 26, 6).line(6, 26, 26, 26).line(16, 6, 16, 26).dot(16, 16, 3.2).dot(16, 26, 2.4).dot(16, 6, 2.4);
+    },
+    lambda(p) { p.path([[8, 4], [12, 4], [25, 28]], 1.3).line(16, 12, 7, 28, 1.3); },
+    exhaust(p) { p.path([[2, 19], [12, 19], [17, 23], [21, 23]]).path([[2, 27], [21, 27]]).line(21, 21, 21, 29, 1.2); [0, 6].forEach((d) => p.path([[24 + d / 2, 18 - d], [27 + d / 2, 15 - d], [24 + d / 2, 12 - d], [27 + d / 2, 9 - d]])); },
     flag(p) { p.line(8, 4, 8, 29, 1.3).fill([[9, 4], [27, 9.5], [9, 16]]); },
 };
 function draw(art, name, cx, cy, size, pal, k) { if (ICONS[name]) ICONS[name](pen(art, cx, cy, size, pal, k === undefined ? 1 : k)); }

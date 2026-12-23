@@ -118,6 +118,66 @@ const tests = {
             assert(o.type === 'bool' ? typeof o.default === 'boolean' : o.type === 'choice' ? o.options.some((x) => x[0] === o.default) : o.steps.indexOf(o.default) >= 0, k);
         });
     },
+    'a change of colours keeps the picture; settings read as they are used build nothing': async () => {
+        const s = dash({ sweep: false }); drive(s, 1); rpm(s, 2000); let drawn = 0, built = 0;
+        const clear = s.dash.art.clear, build = s.dash.build; s.dash.art.clear = function (x, y, w) { if (w === 1920) drawn++; return clear.apply(this, arguments); }; s.dash.build = function () { built++; return build.apply(this, arguments); };
+        s.dash.ctx.settings.set('bright', 85); s.dash.ctx.settings.set('colourSport', 'teal'); assert.strictEqual(built, 2); assert.strictEqual(drawn, 0); assert.strictEqual(s.dash.shown.colour, 'teal');
+        ['boostFx', 'gFlip', 'bcReset'].forEach((k) => s.dash.ctx.settings.set(k, !s.dash.get(k))); assert.strictEqual(built, 2);
+        s.dash.ctx.settings.set('colourSport', 'm'); assert.strictEqual(drawn, 1, 'the M stripes are in the picture');
+        clean(s);
+    },
+    'a changed picture is sent in bands, and the cluster ends up with the same one': () => {
+        const s = dash({ sweep: false }), art = s.dash.art, copy = Buffer.from(art.px); let bytes = 0, whole = 0;
+        const l = { have: true, image: copy }; s.dash.assets.art = 1; s.cr.layers = new Map([[1, l]]); s.cr.things[1] = { kind: 'asset', o: { w: 1920, h: 720, format: 'r8' } };
+        s.cr.pixels = (ref, rects, px) => { bytes += px.length; if (!rects) { whole++; px.copy(copy); return; } assert(rects.length <= 15); let o = 0; rects.forEach((r) => { assert(!(r.x % 4) && !(r.w % 4)); for (let y = 0; y < r.h; y++, o += r.w) px.copy(copy, (r.y + y) * 1920 + r.x, o, o + r.w); }); };
+        art.line(301, 100, 477, 131, 3, 2); art.circle(1500, 600, 21, 3); s.dash.picture(); assert(!whole && bytes < 30000, bytes + ' bytes'); assert(copy.equals(art.px));
+        bytes = 0; s.dash.picture(); assert.strictEqual(bytes, 0);
+        for (let i = 0; i < 20; i++) art.line(100, 20 + i * 30, 1800, 20 + i * 30, 2, 2); s.dash.picture(); assert.strictEqual(whole, 1); assert(copy.equals(art.px));
+        s.dash.assets = {}; s.dash.stop(); clearInterval(s.dash.feed.unitTimer);
+    },
+    'held between two states the dash runs on, and is drawn anew after': async () => {
+        const s = dash({ sweep: false, yellowBefore: 1000 }); drive(s, 1); rpm(s, 2000); await sleep(60);
+        s.feed(VC, 'VehicleCondition', { statusConditionVehicle: 8 }); s.dash.ctx.settings.set('yellowBefore', 500); assert(s.dash.shown);
+        const n = s.cr.sent.length; rpm(s, 4000); await sleep(80); assert(s.cr.sent.slice(n).some((m) => m.name === 'u_path'), 'the needle stands still');
+        assert(s.dash.stale); s.feed(VC, 'VehicleCondition', { statusConditionVehicle: 10 }); assert(!s.dash.stale); clean(s);
+    },
+    'nothing is asked while nothing shows it': async () => {
+        const s = dash({ sweep: false, panelSport: 'perf', lookComfort: 'off', read1: 'intake', show48: true }); drive(s, 1); assert(s.dash.feed.needs.indexOf('intake') >= 0); assert(s.dash.feed.dashOn);
+        s.dash.apply({ rightSport: 'off' }); assert(s.dash.feed.needs.indexOf('intake') < 0 && s.dash.feed.needs.indexOf('b48') < 0);
+        drive(s, 4); assert.deepStrictEqual(s.dash.feed.needs, []); assert(!s.dash.feed.dashOn); clean(s);
+    },
+    'the speed keeps its number while it wavers about a half': () => {
+        const s = dash({ sweep: false, units: 'metric' }); drive(s, 1); const d = s.dash, seen = [];
+        [60.45, 60.52, 60.48, 60.55, 60.62, 60.55, 60.45, 60.39].forEach((v) => { d.digits(d.shown, { speed: v }, false, 0); seen.push(d.speedNow); });
+        assert.deepStrictEqual(seen, [60, 60, 60, 60, 61, 61, 61, 60]); d.digits(d.shown, {}, false, 0); assert(/^-/.test(d.shown.text)); d.digits(d.shown, { speed: 12 }, false, 0); assert(/^12/.test(d.shown.text)); clean(s);
+    },
+    'full boost: learning again forgets what is saved too': () => {
+        const s = dash({ _boost: { bar: 2, full: true } }), f = s.dash.feed; assert.strictEqual(f.boostTop(), 2);
+        f.forgetBoost(); assert.strictEqual(f.boostTop(), 1.2); assert.deepStrictEqual(s.values._boost, { bar: 0, full: false }); clean(s);
+    },
+    'oil pressure and the other engine values: read, turned into the shown unit, judged': async () => {
+        units.asked.length = 0;
+        units.replies = { '18:224436': [0x62, 0x44, 0x36, 0x13, 0x88], '18:0133': [0x41, 0x33, 100], '18:225889': [0x62, 0x58, 0x89, 0x0D, 0x9A], '18:22554C': [0x62, 0x55, 0x4C, 8], '18:225811': [0x62, 0x58, 0x11, 80],
+            '18:2259D4': [0x62, 0x59, 0xD4, 0x33, 0x70], '18:225896': [0x62, 0x58, 0x96, 0x1E, 0xD3], '18:225656': [0x62, 0x56, 0x56, 0x24, 0x00], '18:2258F3': [0x62, 0x58, 0xF3, 0x16, 0xA8], '18:224AB0': [0x62, 0x4A, 0xB0, 0xC8, 0x00] };
+        const s = dash({ units: 'metric', bar1: 'oilPress', bar2: 'lambda', bar3: 'knock', bar4: 'oilLevel', read1: 'chargeAir', read2: 'exhaust', panelSport: 'list', list1: 'fuelFlow', list2: 'lowFuel', list3: 'boostTarget' }); drive(s, 1); rpm(s, 3000);
+        await sleep(1300);
+        const f = s.dash.feed, u = { system: 'metric', power: 'kw', press: 'bar' }, r = (id) => gauges.read(id, f, (k) => s.dash.get(k), u), say = (id) => r(id).text + ' ' + r(id).unit;
+        assert.deepStrictEqual(['oilPress', 'lambda', 'knock', 'oilLevel', 'chargeAir', 'exhaust', 'fuelFlow', 'lowFuel', 'boostTarget'].map(say), ['4.0 bar', '0.85 ', '3.0 °', '0.8 L', '35 °C', '516 °C', '39.6 L/h', '5.8 bar', '1.0 bar']);
+        assert.strictEqual(r('oilPress').state, 'ok'); assert.strictEqual(r('knock').state, 'warn');
+        f.put('oilAbs', 150); assert.strictEqual(r('oilPress').state, 'hot'); rpm(s, 0); assert.strictEqual(r('oilPress').state, 'ok', 'no pressure with the engine off is no fault');
+        clean(s);
+    },
+    'xDrive: the split the car says, else worked out from the transfer case': async () => {
+        const B = 'de.bmw.infrastructure.analytics.BasicDataSet', K = 'valueDistributionLongitudinalTorqueRearAxisFrontAxis', Q = 'qualifierValueDistributionLongitudinalTorqueRearAxisFrontAxis';
+        units.asked.length = 0; units.replies = { '25:22DB32': [0x62, 0xDB, 0x32, 0x04, 0xB0, 0, 0x20] };                 // 300 Nm in front
+        const s = dash({ sweep: false, read1: 'xdrive', read2: 'frontNm' }), f = s.dash.feed, say = () => gauges.read('xdrive', f, (k) => s.dash.get(k), s.dash.units()).text; drive(s, 1);
+        rpm(s, 3000); await sleep(200); assert.strictEqual(f.num('frontNm'), 300); assert.strictEqual(say(), '--', 'without the engine\'s torque there is no share');
+        f.car.data = ((d) => () => Object.assign({}, d(), { torque: 400, gear: 4 }))(f.car.data.bind(f.car)); f._front(300); assert.strictEqual(say(), '44:56'); f._front(-2); assert.strictEqual(say(), '0:100');
+        // what the car says itself wins; 0, 65535 or an invalid qualifier count for nothing
+        [[0, 2], [65535, 2], [7000, 1]].forEach((x) => { s.feed(B, 'basicDataSet', { [K]: x[0], [Q]: x[1] }); assert.strictEqual(say(), '0:100'); });
+        s.feed(B, 'basicDataSet', { [K]: 6200, [Q]: 2 }); assert.strictEqual(say(), '38:62');
+        clean(s);
+    },
     'the control-unit reads a value needs are in app.json': () => {
         const have = spec.config.units.map((u) => u.name);
         Object.keys(gauges.LIST).forEach((id) => gauges.needs([id]).forEach((n) => assert(have.indexOf(n) >= 0, id + ' needs ' + n)));
@@ -251,11 +311,16 @@ const tests = {
     },
     'past the shift point everything flashes, and stops when the revs fall': async () => {
         const s = dash({ redline: 7000, shiftBefore: 300, sweep: false }); drive(s, 2); oil(s, 95);
-        const seen = {};
-        for (let i = 0; i < 14; i++) { rpm(s, 6800); await sleep(25); seen[s.cr.uniforms.u_flash[0]] = true; }
-        assert(s.dash.flashing); assert(seen[1], 'lamps off in between');
-        rpm(s, 3000); await sleep(90);
-        assert(!s.dash.flashing); assert.strictEqual(s.cr.uniforms.u_flash[0], 0);
+        const mine = () => s.cr.anims.filter((a) => a.o.name === 'u_flash').map((a) => a.o), stops = () => s.cr.count.stop || 0;
+        rpm(s, 6000); assert.strictEqual(mine().length, 0);
+        rpm(s, 6800); assert(s.dash.flashing, 'at once, not at the next tick');
+        for (let i = 0; i < 8; i++) { rpm(s, 6750 + i); await sleep(25); }
+        // one message a layer, then the cluster keeps the time: lit first, on and off for 4 frames each
+        assert.strictEqual(mine().length, 2); mine().forEach((o) => assert(o.loop && o.keys[4][0] === 133 && o.keys[0][1] > o.keys[2][1], JSON.stringify(o)));
+        const n = stops(); rpm(s, 3000); assert(!s.dash.flashing); assert.strictEqual(stops() - n, 2);
+        // a layer made anew meanwhile flashes too; without animations it is done in steps
+        rpm(s, 6800); const k = mine().length; s.dash.apply({ lookPlus: 'senna' }); await sleep(60); assert(mine().length >= k + 1);
+        s.dash.noRamp = 3; s.dash.steps(); const seen = {}; for (let i = 0; i < 16; i++) { rpm(s, 6800); await sleep(20); seen[s.cr.uniforms.u_flash[0]] = true; } assert(seen[0] && seen[1]);
         clean(s);
     },
     "BMW's gear letter shows through unless it is hidden, and its strip wins over that": async () => {
@@ -321,7 +386,7 @@ const tests = {
         clean(s);
     },
     'the shift lights start where set, before the shift point': async () => {
-        const at = async (o, r) => { const s = dash(Object.assign({ redline: 7000, shiftBefore: 300, sweep: false, shiftStyle: 'blocks', shiftRow: true }, o)); drive(s, 2); oil(s, 95); rpm(s, r); await sleep(120); const v = s.dash.live.lamps.slide; clean(s); return v ? v.to[0] : 0; };
+        const at = async (o, r) => { const s = dash(Object.assign({ redline: 7000, shiftBefore: 300, sweep: false, shiftStyle: 'blocks', shiftRow: true }, o)); drive(s, 2); oil(s, 95); rpm(s, r); await sleep(500); const v = s.cr.anims.filter((a) => a.ref === s.dash.live.lamps.ref && a.o.name === 'u_val').pop(); clean(s); return v ? v.o.keys[v.o.keys.length - 1][1] : 0; };
         assert.strictEqual(await at({ shiftFrom: 1000 }, 5600), 0, 'off below 5700');
         assert(Math.abs(await at({ shiftFrom: 1000 }, 6200) - 0.5) < 0.01, 'half way at 6200');
         assert(await at({ shiftFrom: 0 }, 4500) > 0, 'automatic: on from about 4150');
@@ -385,9 +450,38 @@ const tests = {
     'after the start sweep the needle glides to the revs, no jump': async () => {
         const s = dash(); rpm(s, 800); drive(s, 4);
         const ref = s.dash.live.dial.ref, mine = () => s.cr.sent.filter((m) => m.ref === ref && m.name === 'u_path').map((m) => m.v);
+        const early = mine().length; await sleep(300); assert(!s.dash.sweeping, 'nobody sees it yet: the layer is not on the cluster'); assert(early > 0);
+        s.cr.emit('layer', ref, 'shown');
         assert.deepStrictEqual(mine()[mine().length - 1].slice(1, 10), [0.7, 1.45, 1.5, 0, 0, 1, 0, 0, 0]); const n = mine().length;
         await sleep(1650);
         const v = mine()[n]; assert.deepStrictEqual(v.slice(4, 8), [0, 0, 0, 0]); assert(v[8] > 0.09, String(v));
+        clean(s);
+    },
+    'the sweep comes again after the car was off, not after a change of look': async () => {
+        const s = dash(), on = () => s.cr.emit('layer', s.dash.live.dial.ref, 'shown'), sweeps = () => s.cr.sent.filter((m) => m.name === 'u_path' && m.v[1] === 0.7 && (m.v[0] + 1800) % 3600 > 1799.5).length;      // not one long over, sent again to a new layer
+        s.feed(VC, 'VehicleCondition', { statusConditionVehicle: 10 }); drive(s, 4); on(); assert.strictEqual(sweeps(), 1);
+        await sleep(1600); drive(s, 1); on(); assert.strictEqual(sweeps(), 1);
+        s.feed(VC, 'VehicleCondition', { statusConditionVehicle: 2 }); assert.strictEqual(s.cr.list('effect').length, 0);
+        s.feed(VC, 'VehicleCondition', { statusConditionVehicle: 10 }); on(); assert.strictEqual(sweeps(), 2);
+        clean(s);
+    },
+    'a new look goes on with the needle\'s motion, and values that come at once are no speed': async () => {
+        const s = dash({ sweep: false, lookSport: 'sport', lookComfort: 'comfort' }); drive(s, 4);
+        for (let i = 0; i < 12; i++) { rpm(s, 2000 + i * 100); await sleep(50); }
+        const g = s.dash.live.dial.glide, ref = s.dash.live.dial.ref; drive(s, 1);
+        assert(s.dash.live.dial.ref !== ref); assert.strictEqual(s.dash.live.dial.glide, g);
+        const v = g.v; [3300, 3350, 3400].forEach((r) => rpm(s, r)); assert(Math.abs(g.v) <= Math.abs(v) * 1.6 + 0.05, g.v + ' after ' + v);
+        const max = Math.max.apply(null, s.cr.sent.filter((m) => m.name === 'u_path').slice(-3).map((m) => m.v[8])); assert(max * 8000 < 4000, 'overshoot to ' + max * 8000);
+        clean(s);
+    },
+    'the shift lights fill along the needle\'s path, and rest when they are empty': async () => {
+        const s = dash({ redline: 7000, shiftBefore: 300, shiftFrom: 2000, sweep: false }); drive(s, 2); oil(s, 95); rpm(s, 1000); await sleep(400);
+        const mine = () => s.cr.anims.filter((a) => a.ref === s.dash.live.lamps.ref && a.o.name === 'u_val'), n = mine().length;
+        for (let i = 0; i < 8; i++) { rpm(s, 1000 + i * 60); await sleep(40); } assert.strictEqual(mine().length, n, 'empty: nothing to send');
+        for (let i = 0; i < 8; i++) { rpm(s, 5000 + i * 100); await sleep(40); }
+        const k = mine().pop().o.keys; assert(k.length > 3); k.forEach((x, i) => assert(!i || x[0] > k[i - 1][0], 'keys in order'));
+        // the shift point moved while the revs rest
+        await sleep(900); const m = mine().length; s.dash.ctx.settings.set('shiftFrom', 500); await sleep(80); assert(mine().length > m);
         clean(s);
     },
     'a corrected clock in the car stops nothing': async () => {
@@ -424,12 +518,12 @@ const tests = {
         const s = dash({ sweep: false }); drive(s, 3); rpm(s, 700); oil(s, 95); await sleep(600);
         s.dash.sent = 0; clearInterval(s.dash.slow); await sleep(1000);
         assert(s.dash.sent <= 8, 'parked: ' + s.dash.sent);
-        s.dash.sent = 0;
+        s.dash.sent = 0; const t0 = Date.now();
         for (let i = 0; i < 60; i++) {
             rpm(s, 3000 + 2500 * Math.sin(i / 6)); s.feed('de.bmw.infotainment.vehicle.Vehicle2', 'statusCarSpeed2', { speedVehicleCentreOfGravity: (80 + i) * 64 });
             s.feed('de.bmw.infotainment.vehicle.CDS2', 'statusLateralAccelerationMassCenter', { lateralAccelerationCentreOfGravity: (9.8 * Math.sin(i / 9) + 65) / 0.002 }); await sleep(16);
         }
-        const n = s.dash.sent; s.rate = n; assert(n > 20 && n < 110, 'busy: ' + n);
+        const n = Math.round(s.dash.sent * 1000 / (Date.now() - t0)); assert(n > 20 && n < 110, 'busy: ' + n);
         clean(s);
     },
     'cluster-render going away twice in a minute: 20 updates a second': async () => {
@@ -644,7 +738,9 @@ const tests = {
 process.on('unhandledRejection', (e) => { console.error(e); process.exit(1); });
 (async () => {
     let bad = 0;
-    const only = process.argv[2], names = Object.keys(tests).filter((n) => !only || n.indexOf(only) >= 0);
+    // node test/run.js [part of a name | 2/4: the second quarter, to run four at the same time]
+    const only = process.argv[2], part = /^(\d+)\/(\d+)$/.exec(only || '');
+    const names = Object.keys(tests).filter((n, i) => (part ? i % part[2] === part[1] - 1 : !only || n.indexOf(only) >= 0));
     for (const n of names) {
         try { await tests[n](); console.log('ok    ' + n); } catch (e) { bad++; console.log('FAIL  ' + n + '\n      ' + String(e && e.stack || e).split('\n').slice(0, 5).join('\n      ')); }
     }

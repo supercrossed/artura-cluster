@@ -25,6 +25,8 @@ Besides its own code, the app ships with:
 3. tz.js: MIT, Copyright (c) 2026 bimmer-lab. Copy from https://github.com/bimmer-lab/apps. Licence text as below.
 
 4. Control-unit reads for boost and intake air were checked against cruzen991/Cluster (MIT).
+   Those for oil pressure, exhaust, lambda and the other engine values, and how the car sends the xDrive split,
+   follow cauliflowermossgrape's live_data and M Vitals (MIT, licence text as below).
 
 5. The Saira typeface (fontdata.js): glyphs pre-rendered from the variable font, under the SIL Open Font License 1.1,
    reproduced at the end.

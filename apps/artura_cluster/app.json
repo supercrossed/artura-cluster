@@ -2,7 +2,7 @@
   "id": "artura_cluster",
   "title": "Artura Cluster",
   "description": "A McLaren Artura style instrument cluster with a look for every drive mode: Electric for Eco Pro, calm for Comfort, a comet dial for Sport, and an M-coloured race dash with shift lights for Sport Plus and Individual. Three more looks after the 720S, Senna and 750S. Pick your gauges from 46 values, colours and one-tap setups. Needs Cluster Render.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "vendor": "custom",
   "loggingId": "OAC2",
   "autostart": true,
@@ -259,7 +259,7 @@
   ],
   "config": {
     "socketPath": "/dev/shm/cluster-render/render.sock",
-    "_units": "Control-unit reads (UDS 22 or OBD 01, read only), made only while something shows the value. name: what feed.js keeps it under; from: candidates tried in order, the first plausible one wins; unless: not asked while that signal is fresh. Sources: boost, baro and intake from cauliflowermossgrape car_vitals (MIT) and cruzen991/Cluster (MIT); trans DID 6000 read on a G22 (ZF 8HP); b48 is MESSWERTE_BATT48 from eDrive (MIT), not yet confirmed on a car; timing, rail, throttle and volts are the OBD-II standard PIDs; bc (the BC button on the stalk, 1 while held) is STAT_BORDCOMPUTER of LENKSTOCK_BLINKER (BDC_G05), LENKSTOCK_BLINKER_TASTER_BC (BDC_G11) and bit 7 of LSS_TASTE (KOMB_G11) in BMW's SGBD files, not yet confirmed on a car.",
+    "_units": "Control-unit reads (UDS 22 or OBD 01, read only), made only while something shows the value. name: what feed.js keeps it under; from: candidates tried in order, the first plausible one wins; unless: not asked while that signal is fresh. Sources: boost, baro and intake from cauliflowermossgrape car_vitals (MIT) and cruzen991/Cluster (MIT); trans DID 6000 read on a G22 (ZF 8HP); b48 is MESSWERTE_BATT48 from eDrive (MIT), not yet confirmed on a car; timing, rail, throttle and volts are the OBD-II standard PIDs; bc (the BC button on the stalk, 1 while held) is STAT_BORDCOMPUTER of LENKSTOCK_BLINKER (BDC_G05), LENKSTOCK_BLINKER_TASTER_BC (BDC_G11) and bit 7 of LSS_TASTE (KOMB_G11) in BMW's SGBD files, not yet confirmed on a car. Oil pressure, boost asked for, low fuel pressure, charge air, exhaust, oil level, lambda, knock retard, wastegate, air charge, ethanol and fuel flow: BMW's own identifiers of the DME8FF engine unit (B58, B48, B38, S58; from BMW's SGBD, as cauliflowermossgrape's live_data (MIT) lists them) with the OBD-II ones after them; frontNm is LMV_MOMENT of the xDrive transfer case (LMV_G11, seen on a G22 and a G01). None of these confirmed on a car by us.",
     "units": [
       {
         "name": "boostAbs",
@@ -553,6 +553,354 @@
             "min": 0,
             "max": 1,
             "timeoutMs": 1500
+          }
+        ]
+      },
+      {
+        "name": "oilAbs",
+        "everyMs": 300,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "4436",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.1,
+            "min": 50,
+            "max": 1500
+          },
+          {
+            "ecu": 18,
+            "did": "586F",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.1,
+            "min": 50,
+            "max": 1500
+          }
+        ]
+      },
+      {
+        "name": "boostWant",
+        "everyMs": 200,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "4AB0",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.00390625,
+            "min": 20,
+            "max": 400
+          },
+          {
+            "ecu": 18,
+            "did": "F470",
+            "bytes": 2,
+            "at": 1,
+            "factor": 0.03125,
+            "min": 20,
+            "max": 600
+          },
+          {
+            "ecu": 18,
+            "obd": "70",
+            "bytes": 2,
+            "at": 1,
+            "factor": 0.03125,
+            "min": 20,
+            "max": 600
+          }
+        ]
+      },
+      {
+        "name": "lowFuel",
+        "everyMs": 400,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "58F3",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.001,
+            "min": 0.5,
+            "max": 15
+          },
+          {
+            "ecu": 18,
+            "did": "F40A",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.03,
+            "min": 0.5,
+            "max": 7.6
+          },
+          {
+            "ecu": 18,
+            "obd": "0A",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.03,
+            "min": 0.5,
+            "max": 7.6
+          }
+        ]
+      },
+      {
+        "name": "chargeAir",
+        "everyMs": 2000,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "59D4",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.0234375,
+            "offset": -273.15,
+            "min": -40,
+            "max": 200
+          }
+        ]
+      },
+      {
+        "name": "exhaust",
+        "everyMs": 1000,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5896",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.1,
+            "offset": -273.14,
+            "min": -40,
+            "max": 1100
+          },
+          {
+            "ecu": 18,
+            "did": "582F",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.1,
+            "offset": -273.14,
+            "min": -40,
+            "max": 1100
+          }
+        ]
+      },
+      {
+        "name": "oilLevel",
+        "everyMs": 30000,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5811",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.01,
+            "min": 0,
+            "max": 2.5
+          },
+          {
+            "ecu": 18,
+            "did": "442F",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.01,
+            "min": 0,
+            "max": 2.5
+          }
+        ]
+      },
+      {
+        "name": "frontNm",
+        "everyMs": 250,
+        "retryMs": 300000,
+        "from": [
+          {
+            "ecu": 25,
+            "did": "DB32",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.25,
+            "signed": true,
+            "min": -200,
+            "max": 2500
+          }
+        ]
+      },
+      {
+        "name": "lambda",
+        "everyMs": 300,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5889",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.000244140625,
+            "min": 0.4,
+            "max": 15.99
+          },
+          {
+            "ecu": 18,
+            "did": "5640",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.00024414,
+            "min": 0.4,
+            "max": 15.99
+          },
+          {
+            "ecu": 18,
+            "obd": "34",
+            "bytes": 2,
+            "at": 0,
+            "factor": 3.0517578125e-05,
+            "min": 0.4,
+            "max": 1.99
+          }
+        ]
+      },
+      {
+        "name": "knock",
+        "everyMs": 300,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "554C",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.375,
+            "signed": true,
+            "min": -20,
+            "max": 40
+          }
+        ]
+      },
+      {
+        "name": "wastegate",
+        "everyMs": 300,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5927",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.390625,
+            "min": 0,
+            "max": 100
+          }
+        ]
+      },
+      {
+        "name": "airCharge",
+        "everyMs": 300,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5813",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.75,
+            "min": 0,
+            "max": 191
+          },
+          {
+            "ecu": 18,
+            "did": "F443",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.392157,
+            "min": 0,
+            "max": 400
+          },
+          {
+            "ecu": 18,
+            "obd": "43",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.392157,
+            "min": 0,
+            "max": 400
+          }
+        ]
+      },
+      {
+        "name": "ethanol",
+        "everyMs": 60000,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "F452",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.392157,
+            "min": 0,
+            "max": 100
+          },
+          {
+            "ecu": 18,
+            "obd": "52",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.392157,
+            "min": 0,
+            "max": 100
+          },
+          {
+            "ecu": 18,
+            "did": "550D",
+            "bytes": 1,
+            "at": 0,
+            "factor": 0.39215686,
+            "min": 0,
+            "max": 100
+          }
+        ]
+      },
+      {
+        "name": "fuelFlow",
+        "everyMs": 400,
+        "retryMs": 60000,
+        "from": [
+          {
+            "ecu": 18,
+            "did": "5656",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.004291524,
+            "min": 0,
+            "max": 280
+          },
+          {
+            "ecu": 18,
+            "did": "F45E",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.05,
+            "min": 0,
+            "max": 3200
+          },
+          {
+            "ecu": 18,
+            "obd": "5E",
+            "bytes": 2,
+            "at": 0,
+            "factor": 0.05,
+            "min": 0,
+            "max": 3200
           }
         ]
       }

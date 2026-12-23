@@ -20,7 +20,7 @@ const shaders = require('./shaders');
 const options = require('./options');
 const tz = require('./tz');
 const { now: time } = require('./clock');
-const { Glide } = require('./glide');
+const { Glide, at: along } = require('./glide');
 
 const isNum = gauges.isNum;
 const Z = { back: 0, dial: 10, lamps: 11, bars: 12, left: 13, pow: 14, turnL: 15, turnR: 15, art: 20, digits: 30 };
@@ -29,11 +29,14 @@ const EPS = 0.0008;                                        // the rev counter: w
 const LATE = 17;                                           // ms until cluster-render has passed a message on, on average (it does so 30 times a second)
 const CLOCK_OLD = 60000, CLOCK_OLDEST = 600000;            // the rev counter's clock is set again after this: while it rests, and in any case
 const KNOWN_MODE_LATE = 4000;                              // no drive mode from the car by then: Comfort
-const BLINK_MS = 60;                                       // past the shift point: lamps on and off, 8 times a second
+const BLINK_MS = 67;                                       // past the shift point: lamps on and off, each 4 frames of the display
 const TURN_MS = 640, TURN_ON = 335;                        // a turn signal's flash, as BMW's cluster has it (measured on a G05 by idv7lol)
 // towards full boost: from this part of it on, the chevrons move one step in ms and are this bright
 const SURGE = [{ from: 0, ms: 0, show: 0 }, { from: 0.7, ms: 800, show: 0.4 }, { from: 0.82, ms: 420, show: 0.7 }, { from: 0.92, ms: 190, show: 1 }];
 const CLOCK = { property: 'uniform', name: 'u_clk', loop: true, keys: [[0, 0], [3600000, 3600]] };
+const LIVE = /^(boostFx|gFlip|peakHold|shiftBefore|shiftFrom)$/;       // settings read as they are used: nothing to draw again
+const COLOURS = /^(colour|tint|bright)/;                               // and those refresh() sees by itself
+const BANDS = 15;                                          // pieces of the picture in one message (the client takes 16)
 const c01 = (c) => c.map((v) => v / 255);
 
 class Dash {
@@ -50,6 +53,7 @@ class Dash {
         this.states = {}; this.drops = []; this.sent = 0; this.rate = 0;
         this.count = { revs: 0, ticks: 0, late: 0, at: time() };
         this.noRamp = 0;                                   // animations refused; from the third on, values are set directly
+        this.barsAt = 0; this.boostSeen = 0;               // the gauge bars: when they were last sent, and with which boost value
         this.t0 = time();
     }
 
@@ -60,14 +64,14 @@ class Dash {
         ['_write'].forEach((n) => { const f = c[n].bind(c); c[n] = (m) => { this.sent++; return f(m); }; });   // messages a second, for the status line
         c.on('ready', () => this.guard('ready', () => { this.log.info('cluster-render ready'); this.status(); }));
         c.on('disconnected', () => this.guard('disconnected', () => this.lost()));
-        c.on('layer', (ref, state, reason) => { if (this.states[ref] !== state) { this.states[ref] = state; if (state === 'shown') this.guard('clock', () => this.setClock(ref)); if (reason) this.log.info('layer ' + ref + ' ' + state + ': ' + reason); this.status(); } });
+        c.on('layer', (ref, state, reason) => { if (this.states[ref] !== state) { this.states[ref] = state; if (state === 'shown') this.guard('clock', () => this.onDial(ref)); if (reason) this.log.info('layer ' + ref + ' ' + state + ': ' + reason); this.status(); } });
         c.on('refused', (op, ref, reason) => this.guard('refused', () => {
             this.log.warn('cluster-render refused ' + op + ' ' + ref + ': ' + reason);
             if (op === 'animate' && Object.keys(this.live).some((n) => this.live[n].ref === ref) && ++this.noRamp === 3) this.steps();
         }));
         c.on('error', (e) => this.log.warn('cluster-render: ' + e));
         c.connect();
-        this.feed.car.onSample(() => this.guard('revs', () => this.revs(true)));
+        this.feed.car.onSample(() => this.guard('revs', () => { this.shift(); this.revs(true); }));
         this.feed.onMode(() => this.guard('mode', () => { this.preview = null; this.refresh(); }));   // a real change ends a preview
         this.feed.turnFns.push(() => this.guard('turn signal', () => this.indicate()));
         this.feed.nightFns.push(() => this.guard('night', () => this.refresh()));
@@ -108,8 +112,9 @@ class Dash {
         if (k === 'boostMax') this.feed.forgetBoost();     // picked again: learn again
         if (k !== 'setup' && !this.item(k)) return undefined;      // a saved setup, not a setting
         if (k === 'demo' || k === 'autoStart' || k[0] === '_') return undefined;
-        if (this.hush) return undefined;                   // a setup is being written: one refresh at its end
-        this.shown = null;
+        if (this.hush || LIVE.test(k)) return undefined;   // hush: a setup is being written, one refresh at its end
+        if (k === 'bcReset') return this.shown ? this.reads(this.shown.mode, this.shown.sc) : undefined;
+        if (!COLOURS.test(k)) this.stale = true;           // the dash as it is runs on until it can be drawn again
         return this.refresh();
     }
     /** Writes several settings as one change. */
@@ -131,13 +136,13 @@ class Dash {
     lookOf(mode) { return this.get(styles.key('look', mode)); }
     /** Night: the car's light sensor says so, or the settings page shows the colours for it. */
     dark() { return this.feed.night || !!(this.preview && this.preview.night && time() < this.preview.until); }
-    /** The colours a mode shows now: its own, or after dark the ones for the dark, if any are picked. */
     /** Whether the gauges take the colour set's colour: the after-dark switch while a colour set of its own is on for the dark. */
     tintOf(day) {
         const n = this.get(styles.NIGHT);
         return !!(!day && n !== 'day' && styles.SCHEMES[n] && this.dark() ? this.get('tintNight') : this.get('tint'));
     }
 
+    /** The colours a mode shows now: its own, or after dark the ones for the dark, if any are picked. */
     colourOf(mode, day) {
         const n = this.get(styles.NIGHT);
         if (!day && n !== 'day' && styles.SCHEMES[n] && this.dark()) return n;
@@ -167,11 +172,12 @@ class Dash {
 
     refresh() {
         const mode = this.mode(), look = this.lookOf(mode), f = this.feed;
-        if (f.drop() || look === 'off') { if (this.shown || Object.keys(this.live).length) this.clear(); this.shown = null; this.want = look; this.status(); return; }
+        if (f.drop()) this.swept = false;                  // the car is off: at its next start the needle sweeps again
+        if (f.drop() || look === 'off') { f.need([]); f.dashOn = false; this.sweepDue = false; if (this.shown || Object.keys(this.live).length) this.clear(); this.shown = null; this.want = look; this.status(); return; }
         if (f.hold()) { this.status(); return; }
         if (!f.mode && this.get('follow') === 'auto' && !this.preview && time() - this.t0 < KNOWN_MODE_LATE && !f.demo()) { this.status(); return; }
         const red = this.redline(), s = this.shown, bright = this.bright();
-        if (s && s.mode === mode && s.look === look && s.red === red && s.bright === bright && s.colour === this.colourOf(mode) && s.tint === this.tintOf()) return;
+        if (!this.stale && s && s.mode === mode && s.look === look && s.red === red && s.bright === bright && s.colour === this.colourOf(mode) && s.tint === this.tintOf()) return;
         this.build(mode, look, red);
     }
 
@@ -199,6 +205,26 @@ class Dash {
         x.last[name] = k;
         this.client.uniform(x.ref, name, v, type ? { type } : undefined);
     }
+    /** The static picture; one that is there already gets only the bands that changed: a few kB of its 1.4 MB. */
+    picture() {
+        const W = scene.W, H = scene.H, ref = this.assets.art, l = ref && this.client.layers && this.client.layers.get(ref), px = this.art.px, bands = [];
+        if (!l || !l.have) return this.asset('art', W, H, 'r8', px);
+        const was = l.image;
+        let area = 0;
+        for (let y = 0; y < H; y++) {
+            const o = y * W, b = bands[bands.length - 1];
+            if (!px.compare(was, o, o + W, o, o + W)) continue;
+            let i = 0, j = W - 1;
+            while (px[o + i] === was[o + i]) i++;
+            while (px[o + j] === was[o + j]) j--;
+            i &= ~3; j = (j | 3) + 1;                      // whole words a line (scene.js ALIGN)
+            if (b && y - (b.y + b.h) < 6) { const x1 = Math.max(b.x + b.w, j); b.x = Math.min(b.x, i); b.w = x1 - b.x; b.h = y + 1 - b.y; } else if (bands.length === BANDS) return this.asset('art', W, H, 'r8', px); else bands.push({ x: i, y, w: j - i, h: 1 });
+        }
+        bands.forEach((b) => { area += b.w * b.h; });
+        if (area * 2 > W * H) return this.asset('art', W, H, 'r8', px);
+        if (bands.length) this.client.pixels(ref, bands, Buffer.concat(bands.map((b) => this.art.rows(b.x, b.y, b.w, b.h))));
+        return ref;
+    }
     asset(name, w, h, format, px) {
         if (!this.assets[name]) this.assets[name] = this.client.asset({ target: 'panel', format, w, h, sampling: 'nearest' });
         this.client.pixels(this.assets[name], null, px);
@@ -207,8 +233,11 @@ class Dash {
 
     build(mode, look, red) {
         const t0 = time(), c = this.client, colour = this.colourOf(mode), bright = this.bright(), tint = this.tintOf(), sc = styles.scheme(look, colour, bright, tint);
-        this.art.clear(0, 0, scene.W, scene.H);
-        const zones = this.zones(red), s = scene.build(this.art, {
+        // other colours or brightness: the picture holds places on a palette, not colours, so it stays as it is
+        const old = this.shown, same = !this.stale && !!old && old.mode === mode && old.look === look && old.red === red && JSON.stringify(old.scheme.stripe) === JSON.stringify(sc.stripe);
+        this.stale = false;
+        if (!same) this.art.clear(0, 0, scene.W, scene.H);
+        const zones = this.zones(red), s = same ? old.sc : scene.build(this.art, {
             look, mode, feed: this.feed, get: (k) => this.get(k), units: this.units(), scheme: sc, zones, max: this.scaleMax(),
             panel: this.get(styles.key('panel', mode)), right: this.get(styles.key('right', mode)), clock: () => this.clock(),
         });
@@ -219,8 +248,8 @@ class Dash {
         const sf = scene.sheet(s.digits.speedFont), gf = scene.sheet(s.digits.gearFont);
         const sa = this.assets[s.digits.speedFont] || this.asset(s.digits.speedFont, sf.w, sf.tall, 'r8', sf.px);
         const ga = this.assets[s.digits.gearFont] || this.asset(s.digits.gearFont, gf.w, gf.tall, 'r8', gf.px);
-        s.cells.forEach((k) => { k.last = k.key(); k.at = t0; k.draw(this.art); });
-        const aa = this.asset('art', W, H, 'r8', this.art.px);
+        if (!same) s.cells.forEach((k) => { k.last = k.key(); k.at = t0; k.draw(this.art); });
+        const aa = same ? this.assets.art : this.picture();
         const pal = Buffer.alloc(64, 255);
         ['line', 'alt', 'text', 'accent', 'hot', 'gear', 'warn', 'cold', 'go', 'empty', 'full'].forEach((n, i) => sc[n].forEach((v, k) => { pal[i * 4 + k] = v; }));
         const pa = this.asset('pal', 16, 1, 'rgba8', pal);
@@ -228,7 +257,12 @@ class Dash {
         const main = s.dial || s.strip, had = this.live.dial;
         const dial = this.layer('dial', main, main.fs, ring);
         if (s.strip && s.strip.art && dial !== had) c.bind(dial.ref, 'u_art', aa);       // the 750S look's strip reads the numbers under it
-        if (!dial.glide) { dial.glide = new Glide(this.get('needle')); dial.pathAt = 0; this.setClock(dial.ref); }
+        // a new dial goes on with the needle's motion of the one before, unless its scale is another one
+        const max = this.scaleMax();
+        if (!dial.glide || this.glideMax !== max) {
+            dial.glide = had && had.glide && this.glideMax === max ? had.glide : new Glide(this.get('needle'));
+            this.glideMax = max; dial.rev = undefined; dial.pathAt = 0; this.setClock(dial.ref);
+        }
         if (s.lamps) this.layer('lamps', s.lamps, s.lamps.fs, { u_a: c01(sc.lights[0]), u_b: c01(sc.lights[1]), u_c: c01(sc.lights[2]), u_flash: [0] });
         const heat = { u_warn: c01(sc.warn), u_hot: c01(sc.hot) };
         if (s.bars) this.layer('bars', s.bars, s.bars.fs, s.bars.heat ? heat : {});
@@ -243,22 +277,31 @@ class Dash {
         if (dg !== was) { c.bind(dg.ref, 'u_sf', sa); c.bind(dg.ref, 'u_gf', ga); }
         Object.keys(this.live).forEach((n) => { if (!this.kept[n]) { c.drop(this.live[n].ref); delete this.live[n]; } });
 
-        const first = !this.swept && !this.shown;
         this.shown = { mode, look, colour, tint, scheme: sc, sc: s, red, bright, text: '' };
         this.indicate();
-        const panel = this.get(styles.key('panel', mode)), ids = [].concat(s.bars ? s.bars.ids : [], ['read1', 'read2'].map((k) => this.get(k)), s.left && s.left.ids ? ['boost'] : [],
-            panel === 'list' ? styles.SLOTS.slice(6).map((k) => this.get(k)) : []);
-        const peaks = panel === 'perf' || panel === 'gforce' || ids.some((id) => /^(peak|sprint)/.test(id));     // the BC button is only read while it has something to clear
-        this.feed.need(gauges.needs(ids).concat(this.get('show48') ? ['b48', 'b48a'] : [], peaks && this.get('bcReset') ? ['bc'] : []));
+        this.reads(mode, s);
         this.log.info('showing ' + mode + ': ' + look + ', ' + colour + ', ' + Object.keys(this.live).length + ' layers, drawn in ' + Math.round(time() - t0) + ' ms');
-        if (first && this.get('sweep')) this.sweep();
+        if (!this.swept) { this.swept = true; this.sweepDue = this.get('sweep'); if (this.states[dial.ref] === 'shown') this.onDial(dial.ref); }
         this.tick();
         this.status();
     }
 
+    /** What the control units are asked for: only what is on the cluster now. */
+    reads(mode, s) {
+        const get = (k) => this.get(k), panel = get(styles.key('panel', mode)), right = get(styles.key('right', mode)) !== 'off';
+        const ids = [].concat(s.bars ? s.bars.ids : [], right ? ['read1', 'read2'].map(get) : [], s.left && s.left.ids ? ['boost'] : [], panel === 'list' ? styles.SLOTS.slice(6).map(get) : []);
+        const peaks = panel === 'perf' || panel === 'gforce' || ids.some((id) => /^(peak|sprint)/.test(id));     // the BC button is only read while it has something to clear
+        this.feed.dashOn = true;
+        this.feed.need(gauges.needs(ids).concat(get('show48') && right ? ['b48', 'b48a'] : [], peaks && get('bcReset') ? ['bc'] : []));
+    }
+
+    /** A layer came on. The dial: its clock starts, and the sweep if it is due, which nobody would see before. */
+    onDial(ref) {
+        this.setClock(ref);
+        if (this.sweepDue && this.live.dial && this.live.dial.ref === ref) { this.sweepDue = false; this.sweep(); }
+    }
     /** The needle runs to the end and back once, when the dash first comes on and the car stands. */
     sweep() {
-        this.swept = true;
         const v = this.feed.num('speed');
         if (isNum(v) && v > 3) return;
         const x = this.live.dial, now = time();
@@ -295,6 +338,41 @@ class Dash {
         const p = x.glide.p, r = (v) => Math.round(v * 1e4) / 1e4;
         x.pathAt = now || time();
         this.set(x, 'u_path', [((p.t - x.clockAt / 1000) % 3600 + 3600) % 3600].concat(p.k, p.v, 0, 0).map(r), 'vec4');
+        this.fill(x.pathAt);
+    }
+    /** Where the shift lights start and where everything flashes, rpm. */
+    shiftZone() {
+        const point = this.shown.red - this.get('shiftBefore'), early = this.get('shiftFrom');
+        return { point, from: early ? Math.max(500, point - early) : point * 0.62 };
+    }
+    /** The shift lights fill along the needle's own path, so they never trail it. Nothing is sent while what the cluster plays already is the same to the eye. */
+    fill(now) {
+        const x = this.live.lamps, d = this.live.dial;
+        if (!x || !d || !d.glide.p || !this.shown || this.sweeping > now || this.noRamp >= 3) return;
+        if (x.run && now - x.run.at < 45) { x.zone = ''; return; }        // the next tick sends it
+        const p = d.glide.p, z = this.shiftZone(), max = this.scaleMax(), t = (now + LATE) / 1000, a = p.t + p.k[1] - t, b = p.t + p.k[2] - t;
+        const val = (s) => Math.round(Math.max(0, Math.min(1.02, (Math.max(0, Math.min(1, along(p, t + s)[0])) * max - z.from) / (z.point - z.from))) * 1e3) / 1e3;
+        const times = [0].concat(a > 0.02 ? [a / 4, a / 2, a * 3 / 4, a] : [], b > Math.max(0.02, a + 0.02) ? [Math.max(0, a) + (b - Math.max(0, a)) / 2, b] : []);
+        const keys = times.map((s) => [Math.round(s * 1000), val(s), 0, 0]), flat = keys.every((k) => k[1] === keys[0][1]), run = x.run;
+        x.zone = z.from + '|' + z.point;
+        const plays = (ms) => { const k = run.keys, i = k.findIndex((e) => e[0] >= ms); return i < 0 ? k[k.length - 1][1] : !i ? k[0][1] : k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (ms - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); };
+        if (run && x.fill && keys.every((k) => { const v = plays(k[0] + now - run.at); return v === k[1] || (Math.abs(v - k[1]) < 0.012 && k[1] > 0 && k[1] < 1); })) return;
+        x.run = { at: now, keys: flat ? [keys[0]] : keys };
+        x.fill = this.client.animate(x.ref, { property: 'uniform', name: 'u_val', anim: x.fill || 0, keys: x.run.keys });
+    }
+    /** Past the shift point everything flashes until the revs fall: one message starts it, one stops it, the cluster keeps the time. */
+    shift() {
+        if (!this.shown) return;
+        const rpm = this.feed.num('rpm') || 0, point = this.shiftZone().point, now = time();
+        const over = this.flashing = this.get('shiftStyle') !== 'off' && rpm >= (this.flashing ? point - 120 : point) && rpm > 1500;
+        [['lamps', 2, 1], ['dial', 1, 0]].forEach((p) => {
+            const x = this.live[p[0]], a = p[1], b = p[2];
+            if (!x) return;
+            if (this.noRamp >= 3) { this.set(x, 'u_flash', [!over ? 0 : Math.floor(now / BLINK_MS) % 2 ? b : a]); return; }
+            if (over === !!x.flash) return;
+            if (over) x.flash = this.client.animate(x.ref, { property: 'uniform', name: 'u_flash', loop: true, keys: [[0, a], [BLINK_MS - 1, a], [BLINK_MS, b], [2 * BLINK_MS - 2, b], [2 * BLINK_MS - 1, a]] });
+            else { this.client.stop(x.ref, x.flash); x.flash = 0; }          // back to the 0 it was made with
+        });
     }
     /** Starts the rev counter's clock, again if it runs: when its layer comes on, and now and then, as the car's clocks may be corrected. */
     setClock(ref) {
@@ -328,7 +406,7 @@ class Dash {
     /** This cluster-render plays no animations: from now on every value is set directly, a step at a time. */
     steps() {
         this.log.warn('cluster-render plays no animations here: the needles move in steps');
-        Object.keys(this.live).forEach((n) => { const x = this.live[n]; if (x.slide) { this.client.stop(x.ref, x.slide.anim); x.slide = null; } ['turn', 'fade', 'blink', 'clock'].forEach((k) => { if (x[k]) this.client.stop(x.ref, x[k]); x[k] = 0; }); x.full = 0; });
+        Object.keys(this.live).forEach((n) => { const x = this.live[n]; if (x.slide) { this.client.stop(x.ref, x.slide.anim); x.slide = null; } ['turn', 'fade', 'blink', 'clock', 'fill', 'flash'].forEach((k) => { if (x[k]) this.client.stop(x.ref, x[k]); x[k] = 0; }); x.full = 0; });
     }
     /**
      * Towards full boost, chevrons run through the boost bar (and the Performance panel's): slow and faint from 70 % of the
@@ -373,7 +451,7 @@ class Dash {
     tick() {
         const s = this.shown, now = time();
         if (!s || !this.live.dial) return;
-        const f = this.feed, sc = s.sc, d = f.car.data(), rpm = isNum(d.rpm) ? d.rpm : 0;
+        const f = this.feed, sc = s.sc, d = f.car.data();
         this.n = (this.n || 0) + 1;
         const slowTurn = this.n % Math.max(1, Math.round(100 / this.step)) === 0;       // about 10 times a second
         const late = now - (this.tickAt || now);
@@ -383,28 +461,30 @@ class Dash {
         if (slowTurn && sc.dial && !(this.sweeping > now)) this.slide('dial', [0, Math.round(load * 100) / 100, 0], 0.004);
 
         // the shift point: the lamps fill up to it, then everything flashes until the revs fall
-        const point = s.red - this.get('shiftBefore'), early = this.get('shiftFrom'), from = early ? Math.max(500, point - early) : point * 0.62;
-        const over = this.get('shiftStyle') !== 'off' && rpm >= (this.flashing ? point - 120 : point) && rpm > 1500;
-        this.flashing = over;
-        const flash = over ? (Math.floor(now / BLINK_MS) % 2 ? 2 : 1) : 0;
+        this.shift();
         if (sc.lamps) {
-            if (slowTurn || over || rpm > from) this.slide('lamps', [Math.max(0, Math.min(1.02, (rpm - from) / (point - from))), 0, 0], 0.004);
-            this.set(this.live.lamps, 'u_flash', [flash]);
+            const z = this.shiftZone(), x = this.live.lamps;
+            if (this.noRamp >= 3) this.slide('lamps', [Math.max(0, Math.min(1.02, ((f.num('rpm') || 0) - z.from) / (z.point - z.from))), 0, 0], 0.004);
+            else if (x.zone !== z.from + '|' + z.point) this.fill(now);       // new, or the shift point moved while the revs rest
         }
-        this.set(this.live.dial, 'u_flash', [flash === 2 ? 1 : 0]);
 
         // digits: at most 20 changes a second, faster can't be read
-        if (!(now - this.digitsAt < 48) || s.text === '') this.digits(s, d, over, now);
-        if (slowTurn) {
-            if (sc.pow) this.slide('pow', [load, 0, 0], 0.008);
+        if (!(now - this.digitsAt < 48) || s.text === '') this.digits(s, d, this.flashing, now);
+        // the gauges about 10 times a second, and at once when the car has a new boost value
+        const b = f.v.boostFes || f.v.boostAbs, fresh = !!b && b[1] !== this.boostSeen && now - this.barsAt > 55;
+        if (slowTurn || fresh) {
+            this.boostSeen = b ? b[1] : 0; this.barsAt = now;
             if (sc.bars) {
                 const r = sc.bars.ids.map((id) => gauges.read(id, f, (k) => this.get(k), this.units()));
                 this.slide('bars', [0, 1, 2, 3].map((i) => (r[i] ? r[i].frac : 0)), 0.004);
                 r.forEach((g, i) => this.set(this.live.bars, 'u_c' + i, c01((gauges.LIST[sc.bars.ids[i]].rise ? null : { hot: s.scheme.hot, warn: s.scheme.warn, cold: s.scheme.cold }[g.state]) || s.scheme.bar)));
             }
+            if (sc.left && sc.left.ids) this.slide('left', sc.left.ids.map((id) => gauges.read(id, f, (k) => this.get(k), this.units()).frac), 0.004);
+        }
+        if (slowTurn) {
+            if (sc.pow) this.slide('pow', [load, 0, 0], 0.008);
             this.surge(now);
             this.indicate(now);
-            if (sc.left && sc.left.ids) this.slide('left', sc.left.ids.map((id) => gauges.read(id, f, (k) => this.get(k), this.units()).frac), 0.004);
         }
         if (sc.left && sc.left.ball && this.n % 2 === 0) {
             const side = this.get('gFlip') ? -1 : 1, cut = (v) => Math.max(-1.1, Math.min(1.1, v / sc.left.ball));
@@ -414,7 +494,10 @@ class Dash {
     }
     digits(s, d, over, now) {
         const sc = s.sc.digits, k = this.get('units') === 'metric' ? 1 : 1 / 1.609344;
-        const speed = isNum(d.speed) ? String(Math.max(0, Math.round(d.speed * k))) : '-', gear = scene.gearText(d, scene.program(this.feed, this.shown.mode)), key = speed + '|' + gear + '|' + over;
+        // a speed that wavers about a half keeps its number until it is clearly past it
+        const v = isNum(d.speed) ? Math.max(0, d.speed * k) : NaN;
+        if (k !== this.speedUnit || !(Math.abs(v - this.speedNow) < 0.6)) { this.speedUnit = k; this.speedNow = Math.round(v); }
+        const speed = isNaN(v) ? '-' : String(this.speedNow), gear = scene.gearText(d, scene.program(this.feed, this.shown.mode)), key = speed + '|' + gear + '|' + over;
         if (key === s.text) return;
         const old = s.text.split('|'), x = this.live.digits;
         s.text = key; this.digitsAt = now;
@@ -445,7 +528,7 @@ class Dash {
     /* ---------- housekeeping ---------- */
     second() {
         this.rate = this.sent; this.sent = 0;
-        if (this.preview && time() >= this.preview.until) { this.preview = null; this.shown = this.shown && this.mode() === this.shown.mode ? this.shown : null; }
+        if (this.preview && time() >= this.preview.until) this.preview = null;
         const L = this.feed.learnt, kept = this.ctx.settings.get('_boost') || {};
         if (L.bar && (L.full !== kept.full || !(Math.abs(L.bar - kept.bar) < 0.02))) this.ctx.settings.set('_boost', { bar: L.bar, full: L.full });
         this.feed.peaks(this.feed.car.data(), time());
