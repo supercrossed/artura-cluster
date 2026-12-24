@@ -62,6 +62,7 @@ class FakeCluster extends EventEmitter {
         this.animId = (this.animId || 0) + 1;
         this.need(ref, 'effect', 'animate'); this.op('animate');
         o.keys.forEach((k) => { if ([2, 4, 5].indexOf(k.length) < 0 || k.some((x) => typeof x !== 'number' || !isFinite(x))) this.errors.push('animate ' + JSON.stringify(o)); });
+        if (!(o.keys[o.keys.length - 1][0] > o.keys[0][0])) this.errors.push('an animation of ' + o.name + ' that lasts 0 ms: the cluster never plays it');
         this.anims.push({ ref, o }); return o.anim || this.animId;
     }
     stop(ref) { this.need(ref, 'effect', 'stop'); this.op('stop'); }
@@ -177,6 +178,26 @@ const tests = {
         [[0, 2], [65535, 2], [7000, 1]].forEach((x) => { s.feed(B, 'basicDataSet', { [K]: x[0], [Q]: x[1] }); assert.strictEqual(say(), '0:100'); });
         s.feed(B, 'basicDataSet', { [K]: 6200, [Q]: 2 }); assert.strictEqual(say(), '38:62');
         clean(s);
+    },
+    'parked, the bars are filled in every drive mode, also if the cluster misses every glide': async () => {
+        const s = dash({ sweep: false, bar1: 'oil', bar2: 'water', bar3: 'trans', bar4: 'boost' }), seen = {}; oil(s, 95); rpm(s, 0);
+        for (const code of [4, 1, 2, 3, 7, 4, 1]) {
+            drive(s, code); const x = s.dash.live.bars, ids = s.dash.shown.sc.bars.ids;
+            const want = ids.map((id) => gauges.read(id, s.dash.feed, (k) => s.dash.get(k), s.dash.units()).frac), got = s.cr.of[x.ref + 'u_val'];       // the plain value alone, no animation
+            assert(got, 'mode ' + code + ': the level was never set'); assert(want[0] > 0.3); want.forEach((v, i) => assert(Math.abs(got[i] - v) < 0.01, 'mode ' + code + ', bar ' + (i + 1) + ': ' + got[i] + ', not ' + v));
+            seen[x.ref] = true; await sleep(60);
+        }
+        // a new value glides, and once it rests it is there as a plain value too, sent one time
+        const x = s.dash.live.bars; oil(s, 120); await sleep(150); const a = s.cr.anims.filter((q) => q.ref === x.ref && q.o.name === 'u_val').pop().o.keys;
+        assert(a.length === 3 && a[2][0] - a[1][0] >= 300 && a[2][1] === a[1][1], 'the end is held: ' + JSON.stringify(a));
+        await sleep(700); assert.strictEqual(s.cr.of[x.ref + 'u_val'][0], a[1][1]);
+        const n = s.cr.sent.filter((m) => m.name === 'u_val').length; await sleep(500); assert.strictEqual(s.cr.sent.filter((m) => m.name === 'u_val').length, n);
+        clean(s);
+    },
+    'the shift lights end empty after a pull, also if the cluster misses the last glide': async () => {
+        const s = dash({ redline: 7000, shiftBefore: 300, shiftFrom: 2000, sweep: false }); drive(s, 2); oil(s, 95); const ref = s.dash.live.lamps.ref;
+        for (let i = 0; i < 12; i++) { rpm(s, 4500 + i * 150); await sleep(40); } await sleep(1000); assert(s.cr.of[ref + 'u_val'][0] > 0.6, 'at rest: ' + s.cr.of[ref + 'u_val']);
+        for (let i = 0; i < 6; i++) { rpm(s, 6000 - i * 900); await sleep(40); } await sleep(1300); assert.strictEqual(s.cr.of[ref + 'u_val'][0], 0); clean(s);
     },
     'the control-unit reads a value needs are in app.json': () => {
         const have = spec.config.units.map((u) => u.name);

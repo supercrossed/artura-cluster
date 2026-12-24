@@ -2,7 +2,7 @@
   "id": "artura_cluster",
   "title": "Artura Cluster",
   "description": "A McLaren Artura style instrument cluster with a look for every drive mode: Electric for Eco Pro, calm for Comfort, a comet dial for Sport, and an M-coloured race dash with shift lights for Sport Plus and Individual. Three more looks after the 720S, Senna and 750S. Pick your gauges from 46 values, colours and one-tap setups. Needs Cluster Render.",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "vendor": "custom",
   "loggingId": "OAC2",
   "autostart": true,

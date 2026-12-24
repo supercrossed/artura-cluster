@@ -99,7 +99,7 @@ function draw() {
     gl.uniform4f(gl.getUniformLocation(p, 'u_box'), l.x, l.y, l.w, l.h);
     for (const n in types) if (types[n].type === gl.FLOAT || types[n].type === gl.FLOAT_VEC3 || types[n].type === gl.FLOAT_VEC4) if (n !== 'u_box' && !l.uniforms[n]) setU(types[n], new Float32Array(types[n].type === gl.FLOAT ? 1 : types[n].type === gl.FLOAT_VEC3 ? (n === 'u_s' ? 9 : 3) : n === 'u_path' ? 12 : 4));
     for (const n in l.uniforms) setU(types[n], l.uniforms[n].v);
-    for (const a of Object.values(l.anims)) setU(types[a.name], at(a));
+    for (const a of Object.values(l.anims)) if (a.keys[a.keys.length - 1][0] > a.keys[0][0]) setU(types[a.name], at(a));      // as the cluster: what lasts 0 ms is never played
     let unit = 0, ok = true;
     for (const s in l.binds) { const t = things.get(l.binds[s]); if (!t || !t.ready) { ok = false; continue; } gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t.tex); if (types[s]) gl.uniform1i(types[s].loc, unit); unit++; }
     if (ok) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

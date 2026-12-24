@@ -115,6 +115,8 @@ const render = net.createServer((sock) => {
                 const keys = String(m.keys).trim().split(/\s+/).map((k) => { const i = k.indexOf(':'); return [Number(k.slice(0, i))].concat(k.slice(i + 1).split(',').map(Number)); });
                 const w = keys[0].length - 1;
                 if (m.property !== 'uniform' || !m.name || !(m.anim >= 1) || [1, 3, 4].indexOf(w) < 0 || keys.some((k, i) => k.length - 1 !== w || k.some((n) => !isFinite(n)) || (i && k[0] < keys[i - 1][0]))) return refuse('animate', m.ref, JSON.stringify(m));
+                // the cluster's renderer passes over what lasts 0 ms (RAMSES, AnimationLogic::isAnimationTimeRangeValid): the page does the same
+                if (!(keys[keys.length - 1][0] > keys[0][0])) log('error', 'animation of ' + m.name + ' on layer ' + m.ref + ' lasts 0 ms: the cluster never plays it');
                 x.anims[m.anim] = { name: m.name, keys, loop: m.loop === 1, at: Date.now() };
                 return send({ t: 'animate', ref: m.ref, anim: m.anim, a: x.anims[m.anim] });
             }

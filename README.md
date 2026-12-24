@@ -117,7 +117,7 @@ Plus Artura, Road trip, Super Series and BMW orange. Change anything afterwards 
 
 ```
 node bench/server.js        # then open http://localhost:8090
-node test/run.js            # 64 checks; run the bench once first, it builds the app
+node test/run.js            # 66 checks; run the bench once first, it builds the app
 ```
 
 Needs Node and Python 3. The page shows the cluster, the drive modes, sliders for the car's values, and the settings page, which

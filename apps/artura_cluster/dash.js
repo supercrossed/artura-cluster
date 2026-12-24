@@ -25,6 +25,9 @@ const { Glide, at: along } = require('./glide');
 const isNum = gauges.isNum;
 const Z = { back: 0, dial: 10, lamps: 11, bars: 12, left: 13, pow: 14, turnL: 15, turnR: 15, art: 20, digits: 30 };
 const SLIDE_MIN = 40, SLIDE_MAX = 320, SLIDE_LONG = 1.2;   // ms a value takes to its new place: a little longer than until the next, so it never stands still in between
+// The cluster plays an animation only if it ends after it starts and is not over when it arrives: one that lasts 0 ms, or a short one that
+// comes late, is passed over without a word. So each holds its last value this long, and what rests is set as a plain value too (rest).
+const HOLD = 400;
 const EPS = 0.0008;                                        // the rev counter: what is too little to move for, 6 rpm of 8000
 const LATE = 17;                                           // ms until cluster-render has passed a message on, on average (it does so 30 times a second)
 const CLOCK_OLD = 60000, CLOCK_OLDEST = 600000;            // the rev counter's clock is set again after this: while it rests, and in any case
@@ -353,11 +356,12 @@ class Dash {
         const p = d.glide.p, z = this.shiftZone(), max = this.scaleMax(), t = (now + LATE) / 1000, a = p.t + p.k[1] - t, b = p.t + p.k[2] - t;
         const val = (s) => Math.round(Math.max(0, Math.min(1.02, (Math.max(0, Math.min(1, along(p, t + s)[0])) * max - z.from) / (z.point - z.from))) * 1e3) / 1e3;
         const times = [0].concat(a > 0.02 ? [a / 4, a / 2, a * 3 / 4, a] : [], b > Math.max(0.02, a + 0.02) ? [Math.max(0, a) + (b - Math.max(0, a)) / 2, b] : []);
-        const keys = times.map((s) => [Math.round(s * 1000), val(s), 0, 0]), flat = keys.every((k) => k[1] === keys[0][1]), run = x.run;
+        const keys = times.map((s) => [Math.round(s * 1000), val(s), 0, 0]), flat = keys.every((k) => k[1] === keys[0][1]), run = x.run, end = keys[keys.length - 1];
         x.zone = z.from + '|' + z.point;
         const plays = (ms) => { const k = run.keys, i = k.findIndex((e) => e[0] >= ms); return i < 0 ? k[k.length - 1][1] : !i ? k[0][1] : k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (ms - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); };
-        if (run && x.fill && keys.every((k) => { const v = plays(k[0] + now - run.at); return v === k[1] || (Math.abs(v - k[1]) < 0.012 && k[1] > 0 && k[1] < 1); })) return;
-        x.run = { at: now, keys: flat ? [keys[0]] : keys };
+        if (run && keys.every((k) => { const v = plays(k[0] + now - run.at); return v === k[1] || (Math.abs(v - k[1]) < 0.012 && k[1] > 0 && k[1] < 1); })) return;
+        x.run = { at: now, to: end.slice(1), ms: flat ? 0 : end[0], keys: (flat ? [keys[0]] : keys).concat([[(flat ? 0 : end[0]) + HOLD].concat(end.slice(1))]) };
+        if (!run) { this.base(x, [keys[0][1], 0, 0]); if (flat) return; }
         x.fill = this.client.animate(x.ref, { property: 'uniform', name: 'u_val', anim: x.fill || 0, keys: x.run.keys });
     }
     /** Past the shift point everything flashes until the revs fall: one message starts it, one stops it, the cluster keeps the time. */
@@ -393,15 +397,23 @@ class Dash {
         vals = vals.map(r);
         if (p && vals.every((v, i) => Math.abs(v - p.to[i]) < eps)) return;
         if (this.noRamp >= 3) { x.slide = { from: vals, to: vals, at: now, ms: 0, anim: 0 }; this.client.uniform(x.ref, 'u_val', vals); return; }
-        let from = vals, ms = 0;
-        if (p) {
-            const t = p.ms ? Math.min(1, (now + LATE - p.at) / p.ms) : 1;
-            from = p.from.map((v, i) => v + (p.to[i] - v) * t);
-            ms = Math.max(SLIDE_MIN, Math.min(SLIDE_MAX, Math.round((now - p.at) * SLIDE_LONG)));
-        }
-        const keys = ms ? [[0].concat(from.map(r)), [ms].concat(vals)] : [[0].concat(vals)];
-        const anim = this.client.animate(x.ref, { property: 'uniform', name: 'u_val', anim: p ? p.anim : 0, keys });
+        if (!p) { x.slide = { from: vals, to: vals, at: now, ms: 0, anim: 0 }; this.base(x, vals); return; }        // a new layer: there at once
+        const t = p.ms ? Math.min(1, (now + LATE - p.at) / p.ms) : 1, from = p.from.map((v, i) => v + (p.to[i] - v) * t);
+        const ms = Math.max(SLIDE_MIN, Math.min(SLIDE_MAX, Math.round((now - p.at) * SLIDE_LONG)));
+        const anim = this.client.animate(x.ref, { property: 'uniform', name: 'u_val', anim: p.anim, keys: [[0].concat(from.map(r)), [ms].concat(vals), [ms + HOLD].concat(vals)] });
         x.slide = { from, to: vals, at: now, ms, anim };
+    }
+    /** Sets u_val as a plain value: what the cluster shows where no animation plays, also when it makes the layer anew. */
+    base(x, vals) {
+        const k = vals.join(' ');
+        if (x.base === k) return;
+        x.base = k;
+        this.client.uniform(x.ref, 'u_val', vals);
+    }
+    /** What came to rest is set as a plain value once, so a glide the cluster missed can't leave a bar empty or stuck. */
+    rest(now) {
+        if (this.noRamp >= 3) return;
+        Object.keys(this.live).forEach((n) => { const x = this.live[n], p = n === 'lamps' ? x.run : x.slide; if (p && now - p.at > p.ms + 150) this.base(x, p.to); });
     }
     /** This cluster-render plays no animations: from now on every value is set directly, a step at a time. */
     steps() {
@@ -427,7 +439,7 @@ class Dash {
                     x.turn = c.animate(x.ref, { property: 'uniform', name: 'u_t', anim: x.turn || 0, loop: true, keys: [[0, at], [s.ms, at + 1]] });
                     x.phase = at; x.turnAt = now; x.turnMs = s.ms;
                 }
-                x.fade = c.animate(x.ref, { property: 'uniform', name: 'u_full', anim: x.fade || 0, keys: [[0, SURGE[x.full || 0].show], [to ? 160 : 320, s.show]] });
+                x.fade = c.animate(x.ref, { property: 'uniform', name: 'u_full', anim: x.fade || 0, keys: [[0, SURGE[x.full || 0].show], [to ? 160 : 320, s.show], [(to ? 160 : 320) + HOLD, s.show]] });
                 x.full = to; x.since = now;
             } else if (!to && now - x.since > 600) { c.stop(x.ref, x.turn); x.turn = 0; }
         });
@@ -472,7 +484,8 @@ class Dash {
         if (!(now - this.digitsAt < 48) || s.text === '') this.digits(s, d, this.flashing, now);
         // the gauges about 10 times a second, and at once when the car has a new boost value
         const b = f.v.boostFes || f.v.boostAbs, fresh = !!b && b[1] !== this.boostSeen && now - this.barsAt > 55;
-        if (slowTurn || fresh) {
+        const made = ['bars', 'left', 'pow'].some((n) => this.live[n] && !this.live[n].slide);       // a new layer gets its values at once
+        if (slowTurn || fresh || made) {
             this.boostSeen = b ? b[1] : 0; this.barsAt = now;
             if (sc.bars) {
                 const r = sc.bars.ids.map((id) => gauges.read(id, f, (k) => this.get(k), this.units()));
@@ -481,10 +494,11 @@ class Dash {
             }
             if (sc.left && sc.left.ids) this.slide('left', sc.left.ids.map((id) => gauges.read(id, f, (k) => this.get(k), this.units()).frac), 0.004);
         }
-        if (slowTurn) {
+        if (slowTurn || made) {
             if (sc.pow) this.slide('pow', [load, 0, 0], 0.008);
             this.surge(now);
             this.indicate(now);
+            this.rest(now);
         }
         if (sc.left && sc.left.ball && this.n % 2 === 0) {
             const side = this.get('gFlip') ? -1 : 1, cut = (v) => Math.max(-1.1, Math.min(1.1, v / sc.left.ball));
